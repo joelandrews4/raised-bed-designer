@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Raised Bed Builder</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--tx:#2a2a26;--mu:#6d6a60;--ln:#ddd8cb;--ac:#4a7c3a;--a:#c98f4e;--b:#8fa86a;--off:#e4ded0;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1c19;--card:#262722;--tx:#ecebe4;--mu:#a09d90;--ln:#3a3b34;--ac:#7fb36a;--a:#b07a3c;--b:#6f8a4c;--off:#34342d}}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.2em 0}h2{font-size:1.05rem;margin:0 0 8px}
+.sub{color:var(--mu);margin:0 0 14px;font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:14px;margin-bottom:14px}
+.inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+label{display:block;font-size:.8rem;color:var(--mu)}
+input{width:100%;font:inherit;padding:8px;border:1px solid var(--ln);border-radius:8px;background:var(--bg);color:var(--tx)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--bg);border-radius:10px;padding:10px}.stat b{display:block;font-size:1.7rem;color:var(--ac)}.stat span{font-size:.78rem;color:var(--mu)}
+canvas{width:100%;height:320px;display:block}
+.svgw{overflow-x:auto}
+.leg{font-size:.8rem;color:var(--mu);margin-top:6px}.leg i{display:inline-block;width:11px;height:11px;border-radius:2px;margin:0 4px 0 8px;vertical-align:-1px}
+.err{color:#c0392b;font-size:.9rem}
+</style></head><body><main>
+<h1>Raised Bed Builder</h1>
+<p class="sub">Sleepers 2.4 m × 200 mm × 100 mm, stood on their 100 mm edge — each layer is 200 mm high, walls 100 mm thick. Layers are laid as a pinwheel, each layer turned the opposite way to the one below.</p>
+<div class="card"><div class="inputs">
+<div><label>Outer length (mm)</label><input id="L" type="number" value="2500" min="600" step="100"></div>
+<div><label>Outer width (mm)</label><input id="W" type="number" value="1300" min="600" step="100"></div>
+<div><label>Height (sleepers)</label><input id="N" type="number" value="2" min="1" max="6" step="1"></div>
+<div><label>Number of beds</label><input id="B" type="number" value="1" min="1" max="50" step="1"></div>
+</div><div id="err" class="err"></div></div>
+
+<div class="card"><h2>Sleepers required</h2><div class="stats" id="stats"></div>
+<p class="leg" id="note"></p></div>
+
+<div class="card"><h2>3D preview</h2><canvas id="cv"></canvas>
+<p class="leg" id="dim"></p></div>
+
+<div class="card"><h2>Cutting plan — top-down view of one layer</h2>
+<div style="margin-bottom:8px"><button id="m0" class="tg on">Layer 1, 3, 5…</button> <button id="m1" class="tg">Layer 2, 4, 6…</button></div>
+<div class="svgw" id="plan"></div>
+<p class="leg" id="cl"></p>
+<details><summary class="leg" style="cursor:pointer">How to cut these from 2.4 m sleepers</summary><div class="svgw" id="cut"></div>
+<div class="leg"><i style="background:var(--a)"></i>Long side<i style="background:var(--b)"></i>Short side<i style="background:var(--off)"></i>Offcut</div></details></div>
+</main>
+<style>.tg{font:inherit;font-size:.85rem;padding:6px 10px;border:1px solid var(--ln);border-radius:8px;background:var(--bg);color:var(--tx);cursor:pointer}.tg.on{background:var(--ac);color:#fff;border-color:var(--ac)}</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const S=2400,T=100,H=200;let K=0;
+const $=id=>document.getElementById(id);
+let st={L:2500,W:1300,N:2,B:1},pm=0;
+function split(len,t,rev){const r=[];while(len>S){r.push({len:S,t});len-=S}if(len>0)r[rev?'unshift':'push']({len,t});return r}
+function pieces(L,W,k){const rv=k%2==1;return[...split(L-T,'A',rv),...split(L-T,'A',rv),...split(W-T,'B',rv),...split(W-T,'B',rv)]}
+function pack1(ps,best){const p=[...ps].sort((a,b)=>b.len-a.len),bins=[];
+for(const x of p){let c=null;for(const b of bins)if(b.used+x.len+(b.items.length?K:0)<=S&&(!c||(best&&b.used>c.used))){c=b;if(!best)break}
+if(!c){c={used:0,items:[]};bins.push(c)}c.used+=x.len+(c.items.length?K:0);c.items.push(x)}return bins}
+function pack(ps){const a=pack1(ps,0),b=pack1(ps,1);return b.length<a.length?b:a}
+function rep(a,n){let r=[];for(let i=0;i<n;i++)r=r.concat(a);return r}
+// pinwheel: each board has one exposed end at an outer corner and one end butted into the next board
+function boards(L,W,m){const out=[];
+[[-L/2,-W/2,L/2-T,-W/2+T,'A',L-T],[L/2-T,-W/2,L/2,W/2-T,'B',W-T],[-L/2+T,W/2-T,L/2,W/2,'A',L-T],[-L/2,-W/2+T,-L/2+T,W/2,'B',W-T]]
+.forEach(([x0,z0,x1,z1,t,len])=>{if(m){const a=x0;x0=-x1;x1=-a}
+let c=t=='A'?x0:z0;split(len,t,m==1).forEach(sg=>{const l=sg.len;
+out.push(t=='A'?{x0:c,z0,x1:c+l,z1,t,len:l}:{x0,z0:c,x1,z1:c+l,t,len:l});c+=l})});return out}
+function calc(){
+const g=id=>Math.round(+$(id).value)||0;
+st={L:g('L'),W:g('W'),N:Math.min(6,Math.max(1,g('N'))),B:Math.min(50,Math.max(1,g('B')))};
+if(st.L<600||st.W<600){$('err').textContent='Length and width must be at least 600 mm.';return false}
+$('err').textContent='';
+const bed=[];for(let k=0;k<st.N;k++)bed.push(...pieces(st.L,st.W,k));
+const lay=pieces(st.L,st.W,0);
+const one=pack(bed).length,all=pack(rep(bed,st.B)).length;
+$('stats').innerHTML=
+`<div class="stat"><b>${one}</b><span>sleepers for one bed</span></div>`+
+`<div class="stat"><b>${all}</b><span>sleepers for all ${st.B} bed${st.B>1?'s':''} (reusing offcuts)</span></div>`+
+`<div class="stat"><b>${bed.length}</b><span>pieces to cut per bed</span></div>`+
+`<div class="stat"><b>${one*st.B-all}</b><span>sleepers saved vs. buying per bed</span></div>`;
+$('note').textContent=(lay.length>4?'Sides longer than 2.4 m are made from joined pieces; joints are staggered between layers. ':'')+'Fix layers together with long screws or rebar through the overlaps.';
+$('dim').textContent=`Outer ${st.L} × ${st.W} mm, ${st.N*H} mm high. Inner soil area ${st.L-2*T} × ${st.W-2*T} mm — about ${((st.L-2*T)*(st.W-2*T)*(st.N*H-30)/1e9).toFixed(2)} m³ of soil.`;
+$('cl').textContent=`Cut list per layer: 2 × ${st.L-T} mm (long sides) and 2 × ${st.W-T} mm (short sides). Every board has one end flush with the outer corner and the other butted into the face of its neighbour; the next layer is the mirror image. Any side longer than 2.4 m is joined from several timbers, shown as separate pieces (joints change position on alternate layers).`;
+drawPlan();build();$('cut').innerHTML=drawBars(pack(lay));return true}
+function drawPlan(){
+const{L,W}=st,f=Math.max(L,W)/28,x0=-L/2-260,z0=-W/2-200,w=L+520,h=W+420;
+let s=`<svg viewBox="${x0} ${z0} ${w} ${h}" style="min-width:420px;width:100%;max-height:520px" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif" font-size="${f}">`;
+boards(L,W,pm).forEach(b=>{const cx=(b.x0+b.x1)/2,cz=(b.z0+b.z1)/2,v=b.t=='B';
+s+=`<rect x="${b.x0}" y="${b.z0}" width="${b.x1-b.x0}" height="${b.z1-b.z0}" fill="var(--${b.t=='A'?'a':'b'})" stroke="var(--tx)" stroke-opacity=".6" stroke-width="${f/12}"/>`;
+s+=`<text x="${cx}" y="${cz+f*.33}" text-anchor="middle" fill="#fff" font-weight="600" ${v?`transform="rotate(-90 ${cx} ${cz})"`:''} font-size="${f*.85}">${b.len}</text>`});
+const ln=`stroke="var(--mu)" stroke-width="${f/14}"`,dz=W/2+130,dx=L/2+130;
+s+=`<line x1="${-L/2}" y1="${dz}" x2="${L/2}" y2="${dz}" ${ln}/><line x1="${-L/2}" y1="${dz-50}" x2="${-L/2}" y2="${dz+50}" ${ln}/><line x1="${L/2}" y1="${dz-50}" x2="${L/2}" y2="${dz+50}" ${ln}/><text x="0" y="${dz+f*1.2}" text-anchor="middle" fill="var(--tx)">${L} mm (outer)</text>`;
+s+=`<line x1="${dx}" y1="${-W/2}" x2="${dx}" y2="${W/2}" ${ln}/><line x1="${dx-50}" y1="${-W/2}" x2="${dx+50}" y2="${-W/2}" ${ln}/><line x1="${dx-50}" y1="${W/2}" x2="${dx+50}" y2="${W/2}" ${ln}/><text transform="translate(${dx+f*1.2} 0) rotate(-90)" text-anchor="middle" fill="var(--tx)">${W} mm (outer)</text>`;
+s+=`<text x="0" y="${f*.3}" text-anchor="middle" fill="var(--mu)">${L-2*T} × ${W-2*T} inside</text></svg>`;
+$('plan').innerHTML=s}
+function drawBars(bins){
+const rh=150,g=60,w=S,h=bins.length*(rh+g)+g;let s=`<svg viewBox="0 0 ${w+40} ${h}" style="min-width:560px;width:100%" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif">`;
+bins.forEach((b,i)=>{const y=g+i*(rh+g);let x=20;
+s+=`<rect x="20" y="${y}" width="${w}" height="${rh}" rx="8" fill="var(--off)" stroke="var(--ln)" stroke-width="3"/><text x="20" y="${y-14}" font-size="46" fill="var(--mu)">Sleeper ${i+1}</text>`;
+b.items.forEach(it=>{s+=`<rect x="${x}" y="${y}" width="${it.len}" height="${rh}" rx="8" fill="var(--${it.t=='A'?'a':'b'})" stroke="var(--tx)" stroke-opacity=".5" stroke-width="3"/><text x="${x+it.len/2}" y="${y+rh/2+20}" font-size="56" text-anchor="middle" fill="#fff" font-weight="600">${it.len}</text>`;x+=it.len+K});
+const off=S-b.used;if(off>60)s+=`<text x="${20+w-off/2}" y="${y+rh/2+16}" font-size="46" text-anchor="middle" fill="var(--mu)">${off}</text>`});
+return s+'</svg>'}
+// 3D (WebGL with a real depth buffer, so no sorting glitches)
+const cv=$('cv');let R3=null,cw=0,ch=0;
+try{R3=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true})}catch(e){}
+const sc3=new THREE.Scene(),cam=new THREE.PerspectiveCamera(35,1,.01,100),grp=new THREE.Group();sc3.add(grp);
+sc3.add(new THREE.AmbientLight(0xffffff,.65));const dl=new THREE.DirectionalLight(0xffffff,.8);dl.position.set(3,6,4);sc3.add(dl);
+function addBox(x0,y0,z0,x1,y1,z1,col,edge){const g=new THREE.BoxGeometry((x1-x0)/1000,(y1-y0)/1000,(z1-z0)/1000);
+const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:col,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
+m.position.set((x0+x1)/2000,(y0+y1)/2000,(z0+z1)/2000);grp.add(m);
+if(edge){const e=new THREE.LineSegments(new THREE.EdgesGeometry(g),new THREE.LineBasicMaterial({color:0x2a1d10}));e.position.copy(m.position);grp.add(e)}}
+function fit(){const{L,W,N}=st,r=Math.hypot(Math.hypot(L,W),N*H)/2000,fv=cam.fov*Math.PI/180,fh=2*Math.atan(Math.tan(fv/2)*cam.aspect),d=r*1.1/Math.sin(Math.min(fv,fh)/2);
+cam.position.set(0,d*.5,d*.866);cam.lookAt(0,0,0)}
+function build(){if(!R3)return;while(grp.children.length){const c=grp.children.pop();c.geometry&&c.geometry.dispose()}
+const{L,W,N}=st,Ht=N*H,o=Ht/2;
+for(let k=0;k<N;k++)boards(L,W,k%2).forEach(b=>addBox(b.x0,k*H-o,b.z0,b.x1,(k+1)*H-o,b.z1,k%2?0xbb8346:0xc98f4e,1));
+addBox(-L/2+T,-o,-W/2+T,L/2-T,Ht-30-o,W/2-T,0x42301f,0);fit()}
+function size(){if(!R3)return;const r=cv.getBoundingClientRect();cw=r.width;ch=r.height;R3.setPixelRatio(devicePixelRatio||1);R3.setSize(cw,ch,false);cam.aspect=cw/ch;cam.updateProjectionMatrix();fit()}
+function anim(){if(!R3)return;grp.rotation.y+=0.005;R3.render(sc3,cam);requestAnimationFrame(anim)}
+['L','W','N','B'].forEach(i=>$(i).addEventListener('input',calc));
+[0,1].forEach(i=>$('m'+i).onclick=()=>{pm=i;$('m0').classList.toggle('on',!i);$('m1').classList.toggle('on',!!i);drawPlan()});
+addEventListener('resize',size);size();calc();anim();
+</script></body></html>
